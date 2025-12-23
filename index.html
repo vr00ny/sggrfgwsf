@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta http-equiv="content-type" content="text/html; charset=utf-8"/>
+	<title></title>
+	<meta name="generator" content="LibreOffice 24.8.1.2 (Linux)"/>
+	<meta name="created" content="00:00:00"/>
+	<meta name="changed" content="00:00:00"/>
+	<style type="text/css">
+		@page { size: 8.27in 11.69in; margin: 0.79in }
+		p { line-height: 115%; margin-bottom: 0.1in; background: transparent }
+		pre { background: transparent }
+		pre.western { font-family: "Liberation Mono", monospace; font-size: 10pt }
+		pre.cjk { font-family: "NSimSun", monospace; font-size: 10pt }
+		pre.ctl { font-family: "Liberation Mono", monospace; font-size: 10pt }
+	</style>
+</head>
+<body lang="en-US" link="#000080" vlink="#800000" dir="ltr"><pre class="western">&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;ru&quot;&gt;
+&lt;head&gt;
+  &lt;meta charset=&quot;utf-8&quot; /&gt;
+  &lt;meta name=&quot;viewport&quot;
+        content=&quot;width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no&quot; /&gt;
+
+  &lt;title&gt;AR Web App&lt;/title&gt;
+
+  &lt;!-- A-Frame --&gt;
+  &lt;script src=&quot;https://aframe.io/releases/1.5.0/aframe.min.js&quot;&gt;&lt;/script&gt;
+
+  &lt;!-- MindAR --&gt;
+  &lt;script src=&quot;https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js&quot;&gt;&lt;/script&gt;
+
+  &lt;style&gt;
+    body {
+      margin: 0;
+      overflow: hidden;
+    }
+
+    #overlay {
+      position: absolute;
+      top: 20px;
+      width: 100%;
+      text-align: center;
+      color: white;
+      font-family: sans-serif;
+      font-weight: bold;
+      text-shadow: 1px 1px 2px black;
+      z-index: 99;
+      pointer-events: none;
+    }
+  &lt;/style&gt;
+
+  &lt;script&gt;
+
+    AFRAME.registerComponent(&quot;gesture-detector&quot;, {
+      schema: { element: { default: &quot;&quot; } },
+
+      init: function () {
+        this.targetElement =
+          this.data.element &amp;&amp; document.querySelector(this.data.element);
+        if (!this.targetElement) this.targetElement = this.el;
+
+        this.internalState = { previousState: null };
+        this.emitGestureEvent = this.emitGestureEvent.bind(this);
+
+        this.targetElement.addEventListener(&quot;touchstart&quot;, this.emitGestureEvent, { passive: true });
+        this.targetElement.addEventListener(&quot;touchend&quot;, this.emitGestureEvent, { passive: true });
+        this.targetElement.addEventListener(&quot;touchmove&quot;, this.emitGestureEvent, { passive: true });
+      },
+
+      remove: function () {
+        this.targetElement.removeEventListener(&quot;touchstart&quot;, this.emitGestureEvent);
+        this.targetElement.removeEventListener(&quot;touchend&quot;, this.emitGestureEvent);
+        this.targetElement.removeEventListener(&quot;touchmove&quot;, this.emitGestureEvent);
+      },
+
+      emitGestureEvent: function (event) {
+        const currentState = this.getTouchState(event);
+        const previousState = this.internalState.previousState;
+
+        const gestureContinues =
+          previousState &amp;&amp;
+          currentState &amp;&amp;
+          currentState.touchCount === previousState.touchCount;
+
+        const gestureEnded = previousState &amp;&amp; !gestureContinues;
+        const gestureStarted = currentState &amp;&amp; !gestureContinues;
+
+        if (gestureEnded) {
+          this.el.emit(
+            this.getEventPrefix(previousState.touchCount) + &quot;fingerend&quot;,
+            previousState
+          );
+          this.internalState.previousState = null;
+        }
+
+        if (gestureStarted) {
+          currentState.startSpread = currentState.spread;
+          currentState.startPosition = currentState.position;
+          this.el.emit(
+            this.getEventPrefix(currentState.touchCount) + &quot;fingerstart&quot;,
+            currentState
+          );
+          this.internalState.previousState = currentState;
+        }
+
+        if (gestureContinues) {
+          this.el.emit(
+            this.getEventPrefix(currentState.touchCount) + &quot;fingermove&quot;,
+            {
+              positionChange: {
+                x: currentState.position.x - previousState.position.x,
+                y: currentState.position.y - previousState.position.y
+              },
+              spreadChange: currentState.spread - previousState.spread,
+              currentSpread: currentState.spread,
+              previousSpread: previousState.spread
+            }
+          );
+
+          this.internalState.previousState = currentState;
+        }
+      },
+
+      getTouchState: function (event) {
+        if (!event.touches || event.touches.length === 0) return null;
+
+        const touches = Array.from(event.touches);
+        const center = touches.reduce(
+          (acc, t) =&gt; ({ x: acc.x + t.clientX, y: acc.y + t.clientY }),
+          { x: 0, y: 0 }
+        );
+
+        center.x /= touches.length;
+        center.y /= touches.length;
+
+        const spread =
+          touches.reduce(
+            (acc, t) =&gt;
+              acc +
+              Math.hypot(t.clientX - center.x, t.clientY - center.y),
+            0
+          ) / touches.length;
+
+        return {
+          touchCount: touches.length,
+          position: center,
+          spread
+        };
+      },
+
+      getEventPrefix: function (count) {
+        return [&quot;one&quot;, &quot;two&quot;, &quot;three&quot;, &quot;many&quot;][Math.min(count, 4) - 1];
+      }
+    });
+
+    AFRAME.registerComponent(&quot;gesture-handler&quot;, {
+      schema: {
+        rotationFactor: { default: 5 },
+        minScale: { default: 0.01 },
+        maxScale: { default: 100 }
+      },
+
+      init: function () {
+        this.scaleFactor = 1;
+        this.initialScale = this.el.object3D.scale.clone();
+        this.isVisible = false;
+
+        const target = this.el.closest(&quot;[mindar-image-target]&quot;);
+        if (target) {
+          target.addEventListener(&quot;targetFound&quot;, () =&gt; (this.isVisible = true));
+          target.addEventListener(&quot;targetLost&quot;, () =&gt; (this.isVisible = false));
+        }
+
+        this.el.sceneEl.addEventListener(&quot;onefingermove&quot;, this.rotate.bind(this));
+        this.el.sceneEl.addEventListener(&quot;twofingermove&quot;, this.scale.bind(this));
+      },
+
+      rotate: function (e) {
+        if (!this.isVisible) return;
+        this.el.object3D.rotation.y +=
+          e.detail.positionChange.x * this.data.rotationFactor * 0.005;
+      },
+
+      scale: function (e) {
+        if (!this.isVisible) return;
+
+        const ratio =
+          e.detail.previousSpread &gt; 0
+            ? e.detail.currentSpread / e.detail.previousSpread
+            : 1;
+
+        this.scaleFactor = Math.min(
+          this.data.maxScale,
+          Math.max(this.data.minScale, this.scaleFactor * ratio)
+        );
+
+        this.el.object3D.scale.set(
+          this.initialScale.x * this.scaleFactor,
+          this.initialScale.y * this.scaleFactor,
+          this.initialScale.z * this.scaleFactor
+        );
+      }
+    });
+  &lt;/script&gt;
+&lt;/head&gt;
+
+&lt;body&gt;
+  &lt;div id=&quot;overlay&quot;&gt;
+    1 Ð¿Ð°Ð»ÐµÑ â Ð²ÑÐ°ÑÐµÐ½Ð¸Ðµ&lt;br /&gt;
+    2 Ð¿Ð°Ð»ÑÑÐ° â Ð¼Ð°ÑÑÑÐ°Ð±
+  &lt;/div&gt;
+
+  &lt;a-scene
+    mindar-image=&quot;imageTargetSrc: targets.mind;&quot;
+    vr-mode-ui=&quot;enabled: false&quot;
+    device-orientation-permission-ui=&quot;enabled: false&quot;
+    renderer=&quot;colorManagement: true&quot;
+    gesture-detector&gt;
+
+    &lt;a-assets&gt;
+      &lt;a-asset-item id=&quot;model&quot; src=&quot;model.glb&quot;&gt;&lt;/a-asset-item&gt;
+    &lt;/a-assets&gt;
+
+    &lt;a-camera look-controls=&quot;enabled: false&quot;&gt;&lt;/a-camera&gt;
+
+    &lt;a-entity mindar-image-target=&quot;targetIndex: 0&quot;&gt;
+      &lt;a-gltf-model
+        src=&quot;#model&quot;
+        position=&quot;0 -0.45 0&quot;
+        scale=&quot;0.15 0.15 0.15&quot;
+        gesture-handler&gt;
+      &lt;/a-gltf-model&gt;
+    &lt;/a-entity&gt;
+
+  &lt;/a-scene&gt;
+&lt;/body&gt;
+&lt;/html&gt;</pre>
+</body>
+</html>
